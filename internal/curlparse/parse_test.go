@@ -77,6 +77,32 @@ func TestParse_EmptyValueHeader(t *testing.T) {
 	assert.True(t, r.Headers[0].Secret, "authorization2 should be secret")
 }
 
+func TestSplitHeader(t *testing.T) {
+	tests := []struct {
+		raw, name, value string
+		ok               bool
+	}{
+		{"Accept: text/html", "Accept", "text/html", true},
+		{"PRIVATE-TOKEN:glpat-x", "PRIVATE-TOKEN", "glpat-x", true},
+		{"X-Token:secret: tail", "X-Token", "secret: tail", true},
+		{`X-Ctx:{"key": "secret"}`, "X-Ctx", `{"key": "secret"}`, true},
+		{":authority: example.com", ":authority", "example.com", true},
+		{"X-Flag:", "X-Flag", "", true},
+		{"X-Flag;", "X-Flag", "", true},
+		{"Authorization Bearer x", "", "", false},
+		{"Authorization Bearer x: ", "", "", false},
+		{"@headers.txt", "", "", false},
+		{":", "", "", false},
+		{"", "", "", false},
+	}
+	for _, tt := range tests {
+		name, value, ok := SplitHeader(tt.raw)
+		assert.Equal(t, tt.ok, ok, "ok for %q", tt.raw)
+		assert.Equal(t, tt.name, name, "name for %q", tt.raw)
+		assert.Equal(t, tt.value, value, "value for %q", tt.raw)
+	}
+}
+
 func TestCleanHeaders(t *testing.T) {
 	r := &Result{
 		Headers: []Header{

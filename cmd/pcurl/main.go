@@ -79,8 +79,10 @@ func newAddCmd(ex *pcurl.Executer, interactive bool) *cobra.Command {
 		Long: `Parses a curl command, extracts secrets, and creates a profile.
 
 Browser noise headers (sec-ch-*, sec-fetch-*, sentry-trace, baggage) are removed.
-Non-secret headers are shown in an interactive picker (optional headers deselected).
-Secret headers are stored in the OS keychain by default.
+Secret headers (Authorization, X-API-Key, etc.) are stored in the OS keychain by default.
+Other headers are shown in an interactive picker (optional headers deselected).
+Only well-known public headers (Accept, Content-Type, etc.) are saved as plaintext,
+unrecognized ones are masked and go to the keychain.
 Cookies are shown in an interactive picker with secret cookies pre-selected.
 
 pcurl flags:

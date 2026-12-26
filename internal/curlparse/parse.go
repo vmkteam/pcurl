@@ -15,6 +15,7 @@ type Result struct {
 	Host    string
 	Headers []Header
 	Cookies []Cookie
+	Invalid []string // -H values that are not headers, see SplitHeader
 	Args    []string // remaining curl args (-X, -d, -o, -v, etc.)
 }
 
@@ -22,9 +23,18 @@ type Result struct {
 type Header struct {
 	Name     string
 	Value    string
-	Secret   bool
+	Secret   bool // well-known secret, see SecretHeaderPrefixes
+	Public   bool // safe to print and store as is, see IsPublicHeader
 	Noise    bool
 	Selected bool
+}
+
+// DisplayValue returns the value for printing: masked unless the header is public.
+func (h Header) DisplayValue() string {
+	if h.Public {
+		return h.Value
+	}
+	return MaskValue(h.Value)
 }
 
 // Cookie is a single cookie from -b or -H Cookie:.
@@ -94,18 +104,31 @@ func CleanHeaders(r *Result) {
 	r.Headers = clean
 }
 
-func (r *Result) addHeader(raw string) {
-	// curl syntax: -H 'Header;' means send header with empty value
-	if strings.HasSuffix(raw, ";") && !strings.Contains(raw, ":") {
-		raw = strings.TrimSuffix(raw, ";") + ":"
-	}
-
-	name, value, ok := strings.Cut(raw, ": ")
+// SplitHeader splits "Name: value" at the first colon, with or without a space
+// after it. It also accepts curl's "Name;" for a header with an empty value. ok is
+// false if raw is not a header: a typo there may leave a secret in the name.
+func SplitHeader(raw string) (name, value string, ok bool) {
+	rest, pseudo := strings.CutPrefix(raw, ":") // HTTP/2 pseudo-header, e.g. ":authority: host"
+	name, value, ok = strings.Cut(rest, ":")
 	if !ok {
-		name, value, _ = strings.Cut(raw, ":")
+		name, ok = strings.CutSuffix(rest, ";")
 	}
 	name = strings.TrimSpace(name)
-	value = strings.TrimSpace(value)
+	if !ok || name == "" || strings.ContainsAny(name, " \t") {
+		return "", "", false
+	}
+	if pseudo {
+		name = ":" + name
+	}
+	return name, strings.TrimSpace(value), true
+}
+
+func (r *Result) addHeader(raw string) {
+	name, value, ok := SplitHeader(raw)
+	if !ok {
+		r.Invalid = append(r.Invalid, raw)
+		return
+	}
 
 	if strings.EqualFold(name, "cookie") {
 		r.addCookies(value)
@@ -117,6 +140,7 @@ func (r *Result) addHeader(raw string) {
 		Name:     name,
 		Value:    value,
 		Secret:   secret,
+		Public:   IsPublicHeader(name, value),
 		Noise:    IsBrowserNoise(name),
 		Selected: secret || !IsOptionalHeader(name),
 	})

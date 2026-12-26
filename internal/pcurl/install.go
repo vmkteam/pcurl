@@ -105,7 +105,8 @@ func RenderRules(c *Config) string {
 	b.WriteString("Use `pcurl @profile` instead of `curl` for authenticated HTTP requests.\n")
 	b.WriteString("NEVER pass Authorization headers, API keys, or cookies directly in curl commands.\n")
 	b.WriteString("NEVER run `pcurl add` — only the user creates profiles.\n")
-	b.WriteString("NEVER read `~/.config/pcurl/profiles.toml` or use `security`/`secret-tool` to access secrets.\n\n")
+	b.WriteString("NEVER read `~/.config/pcurl/profiles.toml` or use `security`/`secret-tool` to access secrets.\n")
+	b.WriteString("NEVER use `-v`, `--trace`, `--trace-ascii` or `--libcurl` with `@profile`: they print secrets. To debug, use `-i` or `-w '%{json}'`.\n\n")
 
 	b.WriteString("Usage: `pcurl @profile [curl args]`\n\n")
 

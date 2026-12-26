@@ -68,26 +68,26 @@ func pickHeaders(parsed *curlparse.Result, opts AddOptions, prompt *Prompter) er
 func processHeaders(
 	parsed *curlparse.Result, profileName string, opts AddOptions, prompt *Prompter, kc keyring.Keyring,
 ) (headers, secretResults []string, err error) {
+	keyUses := make(map[string]int) // repeated headers must not overwrite each other
 	for _, h := range parsed.Headers {
 		if !h.Selected {
 			continue
 		}
-		if !h.Secret {
+		if h.Public {
 			headers = append(headers, h.Name+": "+h.Value)
 			continue
 		}
 
-		var choice StorageChoice
-		if opts.Force {
-			choice = StoreKeychain
-		} else {
-			choice, err = prompt.Storage(h.Name, curlparse.MaskValue(h.Value))
-			if err != nil {
-				return nil, nil, err
-			}
+		keychainKey := profileName + "/" + strings.ToLower(h.Name)
+		keyUses[keychainKey]++
+		if n := keyUses[keychainKey]; n > 1 {
+			keychainKey = fmt.Sprintf("%s/%d", keychainKey, n) // "/" cannot occur in a header name
+		}
+		choice, storeErr := storeHeader(h, keychainKey, opts, prompt, kc)
+		if storeErr != nil {
+			return nil, nil, storeErr
 		}
 
-		keychainKey := profileName + "/" + strings.ToLower(h.Name)
 		hdr, result := applyStorage(choice, h.Name, h.Value, keychainKey)
 		if hdr != "" {
 			headers = append(headers, hdr)
@@ -95,14 +95,34 @@ func processHeaders(
 		if result != "" {
 			secretResults = append(secretResults, result)
 		}
-
-		if choice == StoreKeychain {
-			if setErr := kc.Set(keychainKey, h.Value); setErr != nil {
-				return nil, nil, fmt.Errorf("store %q in keychain: %w", h.Name, setErr)
-			}
-		}
 	}
 	return headers, secretResults, nil
+}
+
+// storeHeader decides where a non-public header goes and saves it to the
+// keychain if chosen. Unrecognized headers go to the keychain without asking.
+// If the keychain fails, the user is asked again unless --force is set.
+func storeHeader(
+	h curlparse.Header, keychainKey string, opts AddOptions, prompt *Prompter, kc keyring.Keyring,
+) (choice StorageChoice, err error) {
+	for ask := h.Secret && !opts.Force; ; ask = true {
+		if ask {
+			choice, err = prompt.Storage(h.Name, h.DisplayValue())
+			if err != nil || choice != StoreKeychain {
+				return choice, err
+			}
+		}
+
+		err = kc.Set(keychainKey, h.Value)
+		if err == nil {
+			return StoreKeychain, nil
+		}
+		err = fmt.Errorf("store %q in keychain: %w", h.Name, err)
+		if opts.Force {
+			return StoreKeychain, err
+		}
+		fmt.Fprintln(prompt.Out, err)
+	}
 }
 
 func processCookies(
@@ -182,7 +202,7 @@ func printResult(out *Output, isUpdate bool, profileName, rawURL string, headers
 	var plainHeaders []string
 	for _, h := range headers {
 		ps := ParseHeaderSource(h)
-		if ps.Source == SourcePlaintext && !curlparse.IsSecretHeader(ps.Name) {
+		if ps.Public() {
 			plainHeaders = append(plainHeaders, ps.Name)
 		}
 	}

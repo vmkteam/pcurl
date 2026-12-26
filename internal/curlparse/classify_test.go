@@ -1,6 +1,7 @@
 package curlparse
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,6 +31,31 @@ func TestIsSecretHeader(t *testing.T) {
 	}
 }
 
+func TestIsPublicHeader(t *testing.T) {
+	tests := []struct {
+		name, value string
+		public      bool
+	}{
+		{"Accept", "application/json", true},
+		{"content-type", "application/json", true},
+		{"User-Agent", "curl/8", true},
+		{"sec-ch-ua-platform", "macOS", true},
+		{"Sec-Fetch-User", "?1", true},
+		{"Sec-WebSocket-Protocol", "token", false},
+		{"X-Flag", "", true},
+		{"Authorization", "Bearer x", false},
+		{"PRIVATE-TOKEN", "glpat-x", false},
+		{"X-Vault-Token", "hvs.x", false},
+		{"X-Request-Id", "1", false},
+		{"Referer", "https://example.com/?token=x", false},
+		{"Accept-Token", "x", false},
+		{"Host-Key", "x", false},
+	}
+	for _, tt := range tests {
+		assert.Equal(t, tt.public, IsPublicHeader(tt.name, tt.value), "IsPublicHeader(%q, %q)", tt.name, tt.value)
+	}
+}
+
 func TestIsBrowserNoise(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -38,6 +64,7 @@ func TestIsBrowserNoise(t *testing.T) {
 		{"sec-ch-ua", true},
 		{"sec-ch-ua-mobile", true},
 		{"sec-fetch-dest", true},
+		{"Sec-Fetch-User", true},
 		{"sentry-trace", true},
 		{"baggage", true},
 		{"priority", true},
@@ -75,10 +102,13 @@ func TestMaskValue(t *testing.T) {
 	tests := []struct {
 		in, want string
 	}{
-		{"ghp_xxxxxxxxxxxx", "ghp_...xxxx"},
+		{"", "****"},
 		{"short", "****"},
-		{"12345678", "****"},
-		{"123456789", "1234...6789"},
+		{"123456789", "****"},
+		{strings.Repeat("x", 15), "****"},
+		{"ghp_xxxxxxxxxxyz", "gh...yz"},
+		{"ab" + strings.Repeat("x", 27) + "yz", "ab...yz"},
+		{"abcd" + strings.Repeat("x", 24) + "wxyz", "abcd...wxyz"},
 	}
 	for _, tt := range tests {
 		assert.Equal(t, tt.want, MaskValue(tt.in), "MaskValue(%q)", tt.in)

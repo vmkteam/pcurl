@@ -13,6 +13,12 @@ import (
 
 func newTestExecuter(t *testing.T) (*Executer, *keyring.Mock) {
 	t.Helper()
+	// Add and Delete rewrite agent rules under the home directory: keep tests
+	// away from the developer's real ~/.claude/CLAUDE.md.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+
 	cm := NewConfigManagerWithDir(t.TempDir())
 	kc := keyring.NewMock()
 	return &Executer{CM: cm, Keyring: kc}, kc
@@ -228,4 +234,15 @@ func TestAdd_NoURL(t *testing.T) {
 	)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no URL")
+}
+
+func TestAdd_BasicAuth(t *testing.T) {
+	ex, kc := newTestExecuter(t)
+	var out bytes.Buffer
+
+	require.NoError(t, ex.Add([]string{"https://example.com", "-u", "admin:secret"}, AddOptions{}, &out, strings.NewReader("k\n"), false))
+
+	val, err := kc.Get("example.com/authorization")
+	require.NoError(t, err)
+	assert.Equal(t, "Basic YWRtaW46c2VjcmV0", val)
 }

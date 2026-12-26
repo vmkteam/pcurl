@@ -1,6 +1,7 @@
 package curlparse
 
 import (
+	"encoding/base64"
 	"net/url"
 	"strings"
 )
@@ -59,11 +60,7 @@ func Parse(args []string) *Result {
 		case arg == "-u" || arg == "--user":
 			i++
 			if i < len(args) {
-				r.Headers = append(r.Headers, Header{
-					Name:   headerAuthorization,
-					Value:  "Basic " + args[i],
-					Secret: true,
-				})
+				r.addHeader(headerAuthorization + ": Basic " + base64.StdEncoding.EncodeToString([]byte(args[i])))
 			}
 		case !strings.HasPrefix(arg, "-") && r.URL == "":
 			r.URL = arg

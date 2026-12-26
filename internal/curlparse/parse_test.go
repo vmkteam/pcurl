@@ -49,7 +49,9 @@ func TestParse_BasicAuth(t *testing.T) {
 	r := Parse([]string{"https://example.com", "-u", "admin:secret"})
 	require.Len(t, r.Headers, 1)
 	assert.Equal(t, "Authorization", r.Headers[0].Name)
+	assert.Equal(t, "Basic YWRtaW46c2VjcmV0", r.Headers[0].Value)
 	assert.True(t, r.Headers[0].Secret)
+	assert.True(t, r.Headers[0].Selected, "secret header must not be dropped by add")
 }
 
 func TestParse_PassthroughArgs(t *testing.T) {

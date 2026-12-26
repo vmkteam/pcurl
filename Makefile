@@ -1,6 +1,6 @@
 PKG := `go list -f {{.Dir}} ./...`
 
-LINT_VERSION := v2.8.0
+LINT_VERSION := v2.15.0
 
 fmt:
 	@golangci-lint fmt

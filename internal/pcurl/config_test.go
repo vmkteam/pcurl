@@ -18,6 +18,11 @@ func TestParseHeaderSource(t *testing.T) {
 		{"Authorization: keychain:github/authorization", "Authorization", SourceKeychain, "github/authorization"},
 		{"X-Api-Key: env:AWS_API_KEY", "X-Api-Key", SourceEnv, "AWS_API_KEY"},
 		{"Authorization: Bearer plaintext-token", "Authorization", SourcePlaintext, "Bearer plaintext-token"},
+		{"PRIVATE-TOKEN:glpat-token", "PRIVATE-TOKEN", SourcePlaintext, "glpat-token"},
+		{"PRIVATE-TOKEN:keychain:gitlab/private-token", "PRIVATE-TOKEN", SourceKeychain, "gitlab/private-token"},
+		{"X-Token:secret: tail", "X-Token", SourcePlaintext, "secret: tail"},
+		{"X-Flag: ", "X-Flag", SourcePlaintext, ""},
+		{"Authorization Bearer token", "", SourceInvalid, "Authorization Bearer token"},
 	}
 	for _, tt := range tests {
 		ps := ParseHeaderSource(tt.raw)

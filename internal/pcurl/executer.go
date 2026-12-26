@@ -62,6 +62,10 @@ func (e *Executer) Add(args []string, opts AddOptions, w io.Writer, in io.Reader
 		return errors.New("no URL found in arguments")
 	}
 
+	if len(parsed.Invalid) > 0 {
+		return fmt.Errorf("invalid header %q: want \"Name: value\"", curlparse.MaskValue(parsed.Invalid[0]))
+	}
+
 	c, err := e.CM.Load()
 	if err != nil {
 		return err
@@ -251,7 +255,8 @@ func (e *Executer) runTest(profileName, rawURL string, w io.Writer) error {
 
 // --- internal helpers (moved from exec.go, profile.go) ---
 
-// ResolvedHeader is a header ready to be passed to curl.
+// ResolvedHeader is a header ready to be passed to curl. Secret headers are
+// kept out of curl arguments, which are visible in the process list.
 type ResolvedHeader struct {
 	Name   string
 	Value  string
@@ -287,7 +292,6 @@ func resolveHeaders(p *Profile, kc keyring.Keyring) ([]ResolvedHeader, error) {
 	for _, raw := range p.Headers {
 		ps := ParseHeaderSource(raw)
 		var value string
-		var secret bool
 
 		switch ps.Source {
 		case SourceKeychain:
@@ -296,29 +300,33 @@ func resolveHeaders(p *Profile, kc keyring.Keyring) ([]ResolvedHeader, error) {
 				return nil, fmt.Errorf("resolve header %q: %w", ps.Name, err)
 			}
 			value = v
-			secret = true
 		case SourceEnv:
 			v := os.Getenv(ps.Ref)
 			if v == "" {
 				return nil, fmt.Errorf("resolve header %q: env var %q is not set", ps.Name, ps.Ref)
 			}
 			value = v
-			secret = true
 		case SourcePlaintext:
 			value = ps.Ref
+		case SourceInvalid:
+			return nil, fmt.Errorf("invalid header %q in profile: want \"Name: value\"", curlparse.MaskValue(ps.Ref))
 		}
 
-		resolved = append(resolved, ResolvedHeader{Name: ps.Name, Value: value, Secret: secret})
+		resolved = append(resolved, ResolvedHeader{Name: ps.Name, Value: value, Secret: !ps.Public()})
 	}
 	return resolved, nil
 }
+
+// curlQuoter escapes a double-quoted value in a curl config file. Go's %q does
+// not fit: curl has no \u and \x escapes and would drop the backslash.
+var curlQuoter = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\t", `\t`, "\n", `\n`, "\r", `\r`, "\v", `\v`)
 
 func buildCurlArgs(resolved []ResolvedHeader, userArgs []string) (secretArgs, publicArgs []string) {
 	userHeaders := make(map[string]bool)
 	for i, arg := range userArgs {
 		if (arg == "-H" || arg == "--header") && i+1 < len(userArgs) {
-			name, _, _ := strings.Cut(userArgs[i+1], ":")
-			userHeaders[strings.ToLower(strings.TrimSpace(name))] = true
+			name, _, _ := curlparse.SplitHeader(userArgs[i+1])
+			userHeaders[strings.ToLower(name)] = true
 		}
 	}
 
@@ -328,7 +336,7 @@ func buildCurlArgs(resolved []ResolvedHeader, userArgs []string) (secretArgs, pu
 		}
 		hdr := formatHeader(h.Name, h.Value)
 		if h.Secret {
-			secretArgs = append(secretArgs, fmt.Sprintf("header = %q", hdr))
+			secretArgs = append(secretArgs, `header = "`+curlQuoter.Replace(hdr)+`"`)
 		} else {
 			publicArgs = append(publicArgs, "-H", hdr)
 		}
@@ -347,18 +355,15 @@ func formatHeader(name, value string) string {
 }
 
 func runCurl(secretArgs, publicArgs []string) (int, error) {
-	ctx := context.Background()
-	var cmd *exec.Cmd
+	cmd := exec.CommandContext(context.Background(), "curl", publicArgs...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if len(secretArgs) > 0 {
-		allArgs := append([]string{"--config", "-"}, publicArgs...)
-		cmd = exec.CommandContext(ctx, "curl", allArgs...)
-		cmd.Stdin = strings.NewReader(strings.Join(secretArgs, "\n") + "\n")
-	} else {
-		cmd = exec.CommandContext(ctx, "curl", publicArgs...)
-		cmd.Stdin = os.Stdin
+		cleanup, err := attachConfig(cmd, strings.Join(secretArgs, "\n")+"\n")
+		if err != nil {
+			return 1, err
+		}
+		defer cleanup()
 	}
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
 
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError

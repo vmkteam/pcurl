@@ -71,6 +71,28 @@ func TestResolveHeaders(t *testing.T) {
 	assert.Equal(t, "sk-test-123", resolved[2].Value)
 }
 
+func TestResolveHeaders_PlaintextSecret(t *testing.T) {
+	p := &Profile{Headers: []string{
+		"Accept: application/json",
+		"PRIVATE-TOKEN: glpat-token",
+		"Authorization: Bearer ci_token",
+	}}
+
+	resolved, err := resolveHeaders(p, keyring.NewMock())
+	require.NoError(t, err)
+
+	secretArgs, publicArgs := buildCurlArgs(resolved, []string{"https://example.com"})
+	assert.Equal(t, []string{`header = "PRIVATE-TOKEN: glpat-token"`, `header = "Authorization: Bearer ci_token"`}, secretArgs)
+	assert.Equal(t, []string{"-H", "Accept: application/json", "https://example.com"}, publicArgs, "no secrets in the process list")
+}
+
+func TestResolveHeaders_Invalid(t *testing.T) {
+	p := &Profile{Headers: []string{"Authorization Bearer no-colon-at-all"}}
+	_, err := resolveHeaders(p, keyring.NewMock())
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "no-colon", "error must not print the value")
+}
+
 func TestResolveHeaders_MissingKeychain(t *testing.T) {
 	kc := keyring.NewMock()
 	p := &Profile{Headers: []string{"Authorization: keychain:missing/key"}}
@@ -90,10 +112,12 @@ func TestBuildCurlArgs(t *testing.T) {
 		{Name: "Accept", Value: "application/json", Secret: false},
 		{Name: "Authorization", Value: "Bearer token", Secret: true},
 		{Name: "X-Custom", Value: "val", Secret: false},
+		{Name: "X-Flag", Value: "profile", Secret: true},
 	}
 	userArgs := []string{
 		"https://api.example.com",
 		"-H", "Accept: text/plain",
+		"-H", "X-Flag;",
 		"-X", "POST",
 	}
 

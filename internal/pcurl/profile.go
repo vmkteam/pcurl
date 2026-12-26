@@ -57,11 +57,13 @@ func printShow(c *Config, name string, kc keyring.Keyring, w io.Writer) error {
 				out.Addf("  %s: env:%s (%s)", ps.Name, ps.Ref, curlparse.MaskValue(val))
 			}
 		case SourcePlaintext:
-			if curlparse.IsSecretHeader(ps.Name) {
-				out.Addf("  %s: %s (⚠ plaintext secret)", ps.Name, curlparse.MaskValue(ps.Ref))
-			} else {
+			if ps.Public() {
 				out.Addf("  %s: %s", ps.Name, ps.Ref)
+			} else {
+				out.Addf("  %s: %s (⚠ plaintext)", ps.Name, curlparse.MaskValue(ps.Ref))
 			}
+		case SourceInvalid:
+			out.Addf("  %s (⚠ invalid header, want \"Name: value\")", curlparse.MaskValue(ps.Ref))
 		}
 	}
 

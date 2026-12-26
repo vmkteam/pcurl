@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/vmkteam/pcurl/internal/curlparse"
+
 	"github.com/BurntSushi/toml"
 )
 
@@ -28,6 +30,7 @@ const (
 	SourcePlaintext HeaderSource = iota
 	SourceKeychain
 	SourceEnv
+	SourceInvalid // not a header: a typo in a hand-edited config, Ref holds the raw line
 )
 
 // ParsedSource is the result of parsing a single header line from TOML.
@@ -37,6 +40,11 @@ type ParsedSource struct {
 	Ref    string
 }
 
+// Public returns true if the value may be printed and passed in curl arguments.
+func (ps ParsedSource) Public() bool {
+	return ps.Source == SourcePlaintext && curlparse.IsPublicHeader(ps.Name, ps.Ref)
+}
+
 const (
 	keychainPrefix = "keychain:"
 	envPrefix      = "env:"
@@ -44,9 +52,9 @@ const (
 
 // ParseHeaderSource splits "Authorization: keychain:gh/auth" into components.
 func ParseHeaderSource(raw string) ParsedSource {
-	name, value, ok := strings.Cut(raw, ": ")
+	name, value, ok := curlparse.SplitHeader(raw)
 	if !ok {
-		return ParsedSource{Name: raw, Source: SourcePlaintext}
+		return ParsedSource{Source: SourceInvalid, Ref: raw}
 	}
 
 	switch {

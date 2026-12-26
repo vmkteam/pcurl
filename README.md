@@ -7,7 +7,7 @@
 
 AI coding agents (Claude Code, Cursor, Copilot, Windsurf) execute curl commands containing authorization headers, cookies, and API keys. These secrets end up in LLM context windows, chat logs, and telemetry — creating leak vectors through prompt injection, context exposure, or supply chain attacks. In 2025 alone, [29 million secrets were leaked on GitHub](https://blog.gitguardian.com/the-state-of-secrets-sprawl-2026/), with AI coding tools doubling the leak rate.
 
-pcurl solves this by storing credentials in your OS keychain (macOS Keychain, Linux secret-tool, Windows Credential Manager) and injecting them at execution time via `curl --config -` (stdin). The agent only sees the profile name — secrets never appear in command arguments, process lists, or LLM context.
+pcurl solves this by storing credentials in your OS keychain (macOS Keychain, Linux secret-tool, Windows Credential Manager) and injecting them at execution time via `curl --config` through a pipe. The agent only sees the profile name — secrets never appear in command arguments, process lists, or LLM context.
 
 ## Quick Start
 
@@ -22,7 +22,7 @@ pcurl add https://api.github.com/user \
   -H 'Accept: application/vnd.github+json'
 # -> Headers: 1. [x] Accept: application/vnd.github+json
 # -> Toggle or enter to confirm:
-# -> Secret: Authorization: ghp_...xxxx
+# -> Secret: Authorization: Be...xx
 # -> Store in: [K]eychain  [C]onfig  [S]kip?  [k]: k
 # -> Added profile "api.github.com"
 
@@ -41,7 +41,7 @@ pcurl: Stores "secret123" in OS keychain, writes profile to ~/.config/pcurl/prof
        Updates CLAUDE.md / Cursor / Windsurf rules with new profile
 
 Agent: pcurl @api.example.com https://api.example.com/data
-pcurl: Reads secret from keychain, passes to curl via stdin (--config -, invisible to ps)
+pcurl: Reads secret from keychain, passes to curl through a pipe (--config, invisible to ps)
 curl:  Makes the request with full credentials
 ```
 
@@ -58,7 +58,7 @@ pcurl add https://api.github.com/user \
   -H 'Accept: application/vnd.github+json'
 # -> Headers: 1. [x] Accept   (optional headers like User-Agent, Referer are [ ] by default)
 # -> Toggle by number, [a]ll, [n]one, or enter to confirm
-# -> Secret: Authorization: ghp_xxxx...xxxx
+# -> Secret: Authorization: Be...xx
 # -> Store in: [K]eychain  [C]onfig  [S]kip?  [k]: k
 # -> Added profile "api.github.com"
 
@@ -99,6 +99,7 @@ pcurl add https://api.github.com/user \
 pcurl @github https://api.github.com/user
 pcurl @github https://api.github.com/repos/user/repo/issues -X POST -d '{"title":"Bug"}'
 pcurl @stripe https://api.stripe.com/v1/charges -s | jq .
+cat body.json | pcurl @github https://api.github.com/graphql -d @-   # body from stdin (not on Windows)
 
 # Without @ — passthrough to curl (no credentials injected)
 pcurl https://httpbin.org/get
@@ -114,7 +115,7 @@ pcurl https://api.github.com/user
 
 ```bash
 pcurl show                 # List all profiles
-pcurl show github          # Show profile details (secrets masked)
+pcurl show github          # Show profile details (everything but public headers is masked)
 pcurl edit                 # Open profiles.toml in $EDITOR
 pcurl delete github        # Delete profile + keychain entries
 ```
@@ -151,7 +152,17 @@ Headers = [
 | `env:<VAR>` | Environment variable | `X-Api-Key: env:AWS_API_KEY` |
 | *(none)* | Plaintext | `Accept: application/json` |
 
-Secret headers (`Authorization`, `Cookie`, `X-API-Key`, etc.) are automatically detected by `pcurl add` using case-insensitive prefix matching and stored in the OS keychain by default. Non-secret headers are shown in an interactive picker — optional headers (`User-Agent`, `Referer`, `Origin`, `Accept-Language`, `Accept-Encoding`) are deselected by default. Browser noise headers (`sec-ch-*`, `sec-fetch-*`, `sentry-trace`, `baggage`) are removed by default (use `--raw` to keep all, `--force` to skip all prompts).
+`pcurl add` treats every header as a secret unless it is known to be harmless:
+
+| Header | `pcurl add` | `pcurl show` |
+|--------|-------------|--------------|
+| Well-known secret: `Authorization`, `Cookie`, `X-API-Key`, etc. | Asks where to store, keychain by default | Masked |
+| Public: `Accept`, `Content-Type`, `User-Agent`, etc. ([full list](internal/curlparse/classify.go)) | Header picker, saved as plaintext | Shown as is |
+| Anything else: `PRIVATE-TOKEN`, `X-Vault-Token`, `X-Org-Id`, etc. | Header picker (value masked), saved to keychain | Masked |
+
+`pcurl show` marks masked values still stored in `profiles.toml` as `⚠ plaintext`; run `pcurl add` again to move them to the keychain.
+
+In the picker, optional headers (`User-Agent`, `Referer`, `Origin`, `Accept-Language`, `Accept-Encoding`) are deselected by default. Browser noise headers (`sec-ch-*`, `sec-fetch-*`, `sentry-trace`, `baggage`) are removed by default (use `--raw` to keep all, `--force` to skip all prompts).
 
 ## AI Agent Integration
 
@@ -172,6 +183,7 @@ Use `pcurl @profile` instead of `curl` for authenticated HTTP requests.
 NEVER pass Authorization headers, API keys, or cookies directly in curl commands.
 NEVER run `pcurl add` — only the user creates profiles.
 NEVER read `~/.config/pcurl/profiles.toml` or use `security`/`secret-tool` to access secrets.
+NEVER use `-v`, `--trace`, `--trace-ascii` or `--libcurl` with `@profile`: they print secrets. To debug, use `-i` or `-w '%{json}'`.
 
 Usage: `pcurl @profile [curl args]`
 
@@ -197,7 +209,7 @@ Secrets are stored in OS keychain and never visible to you.
 |---------------|------------|
 | LLM context leak | Agent sees only `@profile`, never the secret |
 | Shell history | History shows `pcurl @github https://...` without credentials |
-| Process list (`ps`) | Secrets passed via `curl --config -` (stdin pipe), invisible |
+| Process list (`ps`) | Everything but public headers is passed via `curl --config` through a pipe, invisible |
 | File permissions | `~/.config/pcurl/profiles.toml` is `chmod 600`, checked at startup |
 | Prompt injection | Agent doesn't have the secret in context, reducing exfiltration risk |
 | Header conflicts | CLI arguments override profile headers (no duplicate headers) |
@@ -213,6 +225,7 @@ pcurl protects against **accidental secret exposure** — the primary risk when 
 
 **What pcurl does not prevent:**
 - A malicious agent can read `profiles.toml` (plaintext headers are visible) or query the OS keychain via `security` / `secret-tool` commands — keychain access is per-user, not per-application
+- `-v`, `--trace`, `--trace-ascii` and `--libcurl` make curl print request headers, secrets included — agent rules forbid them, but pcurl does not block them
 - Secrets stored with the "Config" option are plaintext in `profiles.toml` — prefer "Keychain" for sensitive credentials
 - There is no TTL or automatic rotation for stored secrets — rotate credentials in the keychain manually when needed
 

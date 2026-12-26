@@ -1,8 +1,13 @@
 package curlparse
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
-// SecretHeaderPrefixes are case-insensitive prefixes for secret headers.
+// SecretHeaderPrefixes are case-insensitive prefixes for well-known secret headers.
+// The list only decides whether to ask where to store a value: headers missing
+// both here and in PublicHeaders are treated as secrets too.
 var SecretHeaderPrefixes = []string{
 	"authorization",
 	"proxy-authorization",
@@ -13,16 +18,24 @@ var SecretHeaderPrefixes = []string{
 	"x-csrf-token", "x-xsrf-token",
 }
 
-// headerSecChUA is the User-Agent Client Hints header; it is also the common
-// prefix of its -mobile / -platform variants.
-const headerSecChUA = "sec-ch-ua"
+// browserHintPrefixes match headers describing the browser and the request
+// context. They are noise for API calls and hold nothing secret.
+var browserHintPrefixes = []string{"sec-ch-", "sec-fetch-"}
 
 // BrowserNoiseHeaders are headers added by browsers, not needed for API calls.
-var BrowserNoiseHeaders = []string{
-	headerSecChUA, headerSecChUA + "-mobile", headerSecChUA + "-platform",
-	"sec-fetch-dest", "sec-fetch-mode", "sec-fetch-site",
-	"sentry-trace", "baggage",
-	"priority",
+var BrowserNoiseHeaders = append([]string{"sentry-trace", "baggage", "priority"}, browserHintPrefixes...)
+
+// PublicHeaders are the only headers whose values may be printed, stored in
+// config without a warning and passed in curl arguments. Matching is exact, and
+// anything not listed is assumed to be a secret. Referer is left out on purpose:
+// URLs may carry tokens.
+var PublicHeaders = []string{
+	"accept", "accept-charset", "accept-encoding", "accept-language",
+	"cache-control", "connection", "pragma",
+	"content-encoding", "content-language", "content-length", "content-type",
+	"dnt", "host", "origin", "priority", "range", "te",
+	"upgrade-insecure-requests", "user-agent",
+	"x-github-api-version", "x-requested-with",
 }
 
 // SecretCookiePatterns are substrings that indicate a secret cookie name.
@@ -34,24 +47,23 @@ var SecretCookiePatterns = []string{
 
 // IsSecretHeader returns true if name matches any SecretHeaderPrefixes (case-insensitive prefix).
 func IsSecretHeader(name string) bool {
+	return hasAnyPrefix(name, SecretHeaderPrefixes)
+}
+
+func hasAnyPrefix(name string, prefixes []string) bool {
 	lower := strings.ToLower(name)
-	for _, prefix := range SecretHeaderPrefixes {
-		if strings.HasPrefix(lower, prefix) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(lower, p) })
+}
+
+// IsPublicHeader returns true if the header is listed in PublicHeaders
+// (case-insensitive), describes the browser or has no value to protect.
+func IsPublicHeader(name, value string) bool {
+	return value == "" || slices.Contains(PublicHeaders, strings.ToLower(name)) || hasAnyPrefix(name, browserHintPrefixes)
 }
 
 // IsBrowserNoise returns true if name matches BrowserNoiseHeaders (case-insensitive prefix).
 func IsBrowserNoise(name string) bool {
-	lower := strings.ToLower(name)
-	for _, noise := range BrowserNoiseHeaders {
-		if strings.HasPrefix(lower, noise) {
-			return true
-		}
-	}
-	return false
+	return hasAnyPrefix(name, BrowserNoiseHeaders)
 }
 
 // IsSecretCookie returns true if cookie name matches SecretCookiePatterns or value looks like a token.
@@ -92,9 +104,14 @@ func IsOptionalHeader(name string) bool {
 const maskedValue = "****"
 
 // MaskValue returns a masked version of a secret value for display.
+// At most a quarter of the value is revealed.
 func MaskValue(v string) string {
-	if len(v) <= 8 {
+	switch {
+	case len(v) < 16:
 		return maskedValue
+	case len(v) < 32:
+		return v[:2] + "..." + v[len(v)-2:]
+	default:
+		return v[:4] + "..." + v[len(v)-4:]
 	}
-	return v[:4] + "..." + v[len(v)-4:]
 }

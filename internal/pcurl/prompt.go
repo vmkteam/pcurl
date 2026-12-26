@@ -187,7 +187,8 @@ func (p *Prompter) confirmHostConflictText(newName, existingName, host string) (
 	return strings.ToLower(strings.TrimSpace(answer)) == "y", nil
 }
 
-// PickHeaders shows non-secret headers and lets the user toggle selection.
+// PickHeaders shows headers other than well-known secrets and lets the user
+// toggle selection. Values of non-public headers are masked.
 func (p *Prompter) PickHeaders(headers []curlparse.Header) error {
 	if p.Interactive {
 		return p.pickHeadersHuh(headers)
@@ -203,7 +204,7 @@ func (p *Prompter) pickHeadersHuh(headers []curlparse.Header) error {
 		if h.Secret {
 			continue
 		}
-		options = append(options, huh.NewOption(fmt.Sprintf("%s: %s", h.Name, h.Value), i))
+		options = append(options, huh.NewOption(fmt.Sprintf("%s: %s", h.Name, h.DisplayValue()), i))
 		if h.Selected {
 			selected = append(selected, i)
 		}
@@ -250,7 +251,7 @@ func (p *Prompter) pickHeadersText(headers []curlparse.Header) error {
 			marker = "x"
 		}
 		idxMap = append(idxMap, i)
-		fmt.Fprintf(p.Out, "  %d. [%s] %s: %s\n", len(idxMap), marker, h.Name, h.Value)
+		fmt.Fprintf(p.Out, "  %d. [%s] %s: %s\n", len(idxMap), marker, h.Name, h.DisplayValue())
 	}
 
 	fmt.Fprintf(p.Out, "\nToggle by number (e.g. \"3 5\"), [a]ll, [n]one, or enter to confirm: ")
